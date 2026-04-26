@@ -7,6 +7,25 @@ const gmailChecker = require('./gmailChecker');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+const LOG_LEVELS = { error: 0, warn: 1, info: 2, debug: 3 };
+const currentLevel = LOG_LEVELS[process.env.LOG_LEVEL] ?? LOG_LEVELS.info;
+
+function log(level, msg, meta) {
+  if (LOG_LEVELS[level] > currentLevel) return;
+  const ts = new Date().toISOString();
+  const entry = { level, ts, msg };
+  if (meta) Object.assign(entry, meta);
+  console.log(JSON.stringify(entry));
+}
+
+app.use((req, res, next) => {
+  const start = Date.now();
+  res.on('finish', () => {
+    log('info', `${req.method} ${req.originalUrl}`, { status: res.statusCode, duration: Date.now() - start, ip: req.ip });
+  });
+  next();
+});
+
 const bulkTasks = new Map();
 
 app.use(express.json({ limit: '10mb' }));
@@ -29,26 +48,35 @@ app.post('/api/check', async (req, res) => {
   }
 
   const trimmed = email.trim().toLowerCase();
+  log('info', 'Single email check', { email: trimmed });
+
   if (!verifier.validateSyntax(trimmed)) {
+    log('warn', 'Invalid email syntax', { email: trimmed });
     return res.json({ email: trimmed, status: 'invalid', detail: 'Invalid email syntax' });
   }
 
   try {
     if (verifier.isGmail(trimmed)) {
       if (req.body.gmailDisclaimer !== true && !disclaimerAccepted.has(req.ip)) {
+        log('warn', 'Gmail disclaimer not accepted', { email: trimmed, ip: req.ip });
         return res.status(403).json({
           error: 'GMAIL_DISCLAIMER_REQUIRED',
           message: 'You must accept the Gmail disclaimer before checking Gmail addresses.',
         });
       }
       disclaimerAccepted.add(req.ip);
+      log('info', 'Gmail check starting', { email: trimmed });
       const result = await gmailChecker.checkGmail(trimmed);
+      log('info', 'Gmail check complete', { email: trimmed, status: result.status, detail: result.detail });
       return res.json(result);
     } else {
+      log('info', 'SMTP verification starting', { email: trimmed });
       const result = await verifier.verify(trimmed);
+      log('info', 'SMTP verification complete', { email: trimmed, status: result.status, detail: result.detail });
       return res.json(result);
     }
   } catch (err) {
+    log('error', 'Email check failed', { email: trimmed, error: err.message });
     return res.json({ email: trimmed, status: 'uncertain', detail: `Error: ${err.message}` });
   }
 });
@@ -78,6 +106,7 @@ app.post('/api/bulk', (req, res) => {
 
   const hasGmail = emails.some(e => verifier.isGmail(e));
   if (hasGmail && req.body.gmailDisclaimer !== true && !disclaimerAccepted.has(req.ip)) {
+    log('warn', 'Bulk check rejected: disclaimer not accepted', { count: emails.length, ip: req.ip });
     return res.status(403).json({
       error: 'GMAIL_DISCLAIMER_REQUIRED',
       message: 'You must accept the Gmail disclaimer before checking Gmail addresses.',
@@ -98,6 +127,7 @@ app.post('/api/bulk', (req, res) => {
   };
 
   bulkTasks.set(taskId, task);
+  log('info', 'Bulk check started', { taskId, total: emails.length, gmailCount: emails.filter(e => verifier.isGmail(e)).length });
 
   processBulkTask(task);
 
@@ -116,14 +146,17 @@ async function processBulkTask(task) {
         result = await verifier.verify(email);
       }
       task.results.push(result);
+      log('debug', 'Bulk check result', { taskId: task.id, email, status: result.status });
     } catch (err) {
       task.results.push({ email, status: 'uncertain', detail: `Error: ${err.message}` });
+      log('error', 'Bulk check error', { taskId: task.id, email, error: err.message });
     }
     task.completed++;
   }
 
   task.status = 'completed';
   task.endTime = Date.now();
+  log('info', 'Bulk check completed', { taskId: task.id, total: task.total, duration: task.endTime - task.startTime });
 }
 
 app.get('/api/status/:taskId', (req, res) => {
@@ -162,6 +195,8 @@ app.get('/api/export/:taskId', (req, res) => {
     return res.status(404).json({ error: 'Task not found' });
   }
 
+  log('info', 'CSV export', { taskId: task.id, count: task.results.length });
+
   const header = 'Email,Status,Detail\n';
   const rows = task.results.map(r =>
     `"${r.email}","${r.status}","${r.detail}"`
@@ -173,6 +208,7 @@ app.get('/api/export/:taskId', (req, res) => {
 });
 
 app.post('/api/disclaimer-accept', (req, res) => {
+  log('info', 'Disclaimer accepted', { ip: req.ip });
   disclaimerAccepted.add(req.ip);
   res.json({ accepted: true });
 });
@@ -188,5 +224,5 @@ process.on('SIGTERM', async () => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Active Email Checker running at http://localhost:${PORT}`);
+  log('info', `Active Email Checker running at http://localhost:${PORT}`);
 });

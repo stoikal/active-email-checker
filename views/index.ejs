@@ -1,59 +1,84 @@
-<div class="disclaimer-banner" id="disclaimerBanner">
-  <strong>Note:</strong> Gmail checks use the Account Recovery technique, which may violate Google's Terms of Service. By checking Gmail addresses, you acknowledge this risk.
-  <button id="acceptDisclaimerBtn" class="btn btn-small">I Understand</button>
-</div>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Active Email Checker</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Active Email Checker</h1>
+      <p class="subtitle">Verify if email addresses are real and active</p>
+    </header>
 
-<div class="tabs">
-  <button class="tab active" data-tab="single">Check One Email</button>
-  <button class="tab" data-tab="bulk">Check Multiple Emails</button>
-</div>
+    <main>
+      <div class="disclaimer-banner" id="disclaimerBanner">
+        <strong>Note:</strong> Gmail checks use the Account Recovery technique, which may violate Google's Terms of Service. By checking Gmail addresses, you acknowledge this risk.
+        <button id="acceptDisclaimerBtn" class="btn btn-small">I Understand</button>
+      </div>
 
-<div class="tab-content active" id="tab-single">
-  <div class="card">
-    <label for="singleEmail">Enter an email address</label>
-    <div class="input-row">
-      <input type="email" id="singleEmail" placeholder="example@domain.com" autocomplete="off">
-      <button id="checkBtn" class="btn btn-primary">Check</button>
-    </div>
-    <div id="singleResult" class="result-area" style="display:none;"></div>
+      <div class="tabs">
+        <button class="tab active" data-tab="single">Check One Email</button>
+        <button class="tab" data-tab="bulk">Check Multiple Emails</button>
+      </div>
+
+      <div class="tab-content active" id="tab-single">
+        <div class="card">
+          <label for="singleEmail">Enter an email address</label>
+          <div class="input-row">
+            <input type="email" id="singleEmail" placeholder="example@domain.com" autocomplete="off">
+            <button id="checkBtn" class="btn btn-primary">Check</button>
+          </div>
+          <div id="singleResult" class="result-area" style="display:none;"></div>
+        </div>
+      </div>
+
+      <div class="tab-content" id="tab-bulk">
+        <div class="card">
+          <label for="bulkEmails">Enter email addresses (one per line, or comma-separated)</label>
+          <textarea id="bulkEmails" rows="8" placeholder="user1@gmail.com&#10;user2@outlook.com&#10;user3@yahoo.com"></textarea>
+          <div class="button-row">
+            <button id="bulkCheckBtn" class="btn btn-primary">Check All</button>
+            <button id="clearBtn" class="btn">Clear</button>
+          </div>
+        </div>
+
+        <div id="progressArea" class="card" style="display:none;">
+          <h3>Checking emails<span id="progressDots"></span></h3>
+          <div class="progress-bar">
+            <div id="progressFill" class="progress-fill" style="width:0%"></div>
+          </div>
+          <p id="progressText">0 / 0 checked</p>
+          <p id="progressCurrent"></p>
+          <p id="progressETA"></p>
+        </div>
+
+        <div id="bulkResults" class="card" style="display:none;">
+          <div class="results-header">
+            <h3>Results</h3>
+            <div class="summary-badges" id="summaryBadges"></div>
+            <button id="exportBtn" class="btn btn-small">Export CSV</button>
+          </div>
+          <table id="resultsTable">
+            <thead>
+              <tr>
+                <th>Email</th>
+                <th>Status</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <p>Active Email Checker &mdash; For educational purposes only. Gmail checks use the Account Recovery technique, which may violate Google's Terms of Service.</p>
+    </footer>
   </div>
-</div>
-
-<div class="tab-content" id="tab-bulk">
-  <div class="card">
-    <label for="bulkEmails">Enter email addresses (one per line, or comma-separated)</label>
-    <textarea id="bulkEmails" rows="8" placeholder="user1@gmail.com&#10;user2@outlook.com&#10;user3@yahoo.com"></textarea>
-    <div class="button-row">
-      <button id="bulkCheckBtn" class="btn btn-primary">Check All</button>
-      <button id="clearBtn" class="btn">Clear</button>
-    </div>
-  </div>
-
-  <div id="progressArea" class="card" style="display:none;">
-    <h3>Checking emails<span id="progressDots"></span></h3>
-    <div class="progress-bar">
-      <div id="progressFill" class="progress-fill" style="width:0%"></div>
-    </div>
-    <p id="progressText">0 / 0 checked</p>
-    <p id="progressCurrent"></p>
-    <p id="progressETA"></p>
-  </div>
-
-  <div id="bulkResults" class="card" style="display:none;">
-    <div class="results-header">
-      <h3>Results</h3>
-      <div class="summary-badges" id="summaryBadges"></div>
-      <button id="exportBtn" class="btn btn-small">Export CSV</button>
-    </div>
-    <table id="resultsTable">
-      <thead>
-        <tr>
-          <th>Email</th>
-          <th>Status</th>
-          <th>Detail</th>
-        </tr>
-      </thead>
-      <tbody></tbody>
-    </table>
-  </div>
-</div>
+  <script src="/script.js"></script>
+</body>
+</html>
