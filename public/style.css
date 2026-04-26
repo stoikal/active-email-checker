@@ -301,12 +301,33 @@ table {
   width: 100%;
   border-collapse: collapse;
   font-size: .85rem;
+  table-layout: fixed;
 }
 
 th, td {
   text-align: left;
   padding: .5rem .75rem;
   border-bottom: 1px solid var(--color-border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+th:first-child, td:first-child {
+  width: 40%;
+}
+
+th:nth-child(2), td:nth-child(2) {
+  width: 20%;
+  overflow: visible;
+  text-overflow: unset;
+  white-space: normal;
+}
+
+th:last-child, td:last-child {
+  width: 40%;
+  white-space: normal;
+  word-break: break-word;
 }
 
 th {

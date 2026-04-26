@@ -3,9 +3,7 @@
   const $$ = (sel) => document.querySelectorAll(sel);
 
   let disclaimerAccepted = false;
-  let currentTaskId = null;
-  let pollInterval = null;
-  let lastSeenCount = 0;
+  let allResults = [];
 
   const disclaimerBanner = $('#disclaimerBanner');
   const acceptBtn = $('#acceptDisclaimerBtn');
@@ -79,98 +77,92 @@
   const summaryBadges = $('#summaryBadges');
   const resultsTableBody = $('#resultsTable tbody');
   const exportBtn = $('#exportBtn');
+  let checking = false;
 
   bulkCheckBtn.addEventListener('click', async () => {
+    if (checking) return;
     const text = bulkEmails.value.trim();
     if (!text) return;
 
-    const emails = text.split(/[\n,;]+/).map(e => e.trim()).filter(Boolean);
+    const emails = [...new Set(text.split(/[\n,;]+/).map(e => e.trim().toLowerCase()).filter(Boolean))];
     if (emails.length === 0) return;
 
+    checking = true;
     bulkCheckBtn.disabled = true;
-    bulkCheckBtn.textContent = 'Starting...';
-    lastSeenCount = 0;
+    bulkCheckBtn.textContent = 'Checking...';
+    clearBtn.disabled = true;
+    allResults = [];
 
     progressArea.style.display = 'block';
     bulkResults.style.display = 'block';
     resultsTableBody.innerHTML = '';
     summaryBadges.innerHTML = '';
 
-    try {
-      const res = await fetch('/api/bulk', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ emails, gmailDisclaimer: disclaimerAccepted }),
-      });
+    const total = emails.length;
+    const startTime = Date.now();
 
-      const data = await res.json();
+    for (let i = 0; i < total; i++) {
+      const email = emails[i];
+      progressFill.style.width = Math.round((i / total) * 100) + '%';
+      progressText.textContent = `${i} / ${total} checked`;
+      progressCurrent.textContent = `Checking: ${email}...`;
+      progressDots.textContent = '.';
 
-      if (data.error === 'GMAIL_DISCLAIMER_REQUIRED') {
-        alert('Please accept the Gmail disclaimer above before checking Gmail addresses.');
-        return;
+      try {
+        const res = await fetch('/api/check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, gmailDisclaimer: disclaimerAccepted }),
+        });
+
+        const data = await res.json();
+
+        if (data.error === 'GMAIL_DISCLAIMER_REQUIRED') {
+          addResultRow({ email, status: 'uncertain', detail: 'Gmail disclaimer not accepted' });
+          allResults.push({ email, status: 'uncertain', detail: 'Gmail disclaimer not accepted' });
+          break;
+        }
+
+        addResultRow(data);
+        allResults.push(data);
+      } catch (err) {
+        addResultRow({ email, status: 'uncertain', detail: `Error: ${err.message}` });
+        allResults.push({ email, status: 'uncertain', detail: `Error: ${err.message}` });
       }
 
-      currentTaskId = data.taskId;
-      startPolling();
-    } catch (err) {
-      alert('Error: ' + err.message);
-    } finally {
-      bulkCheckBtn.disabled = false;
-      bulkCheckBtn.textContent = 'Check All';
+      updateSummary(allResults);
+
+      const elapsed = Date.now() - startTime;
+      if (i > 0) {
+        const estimatedTotal = (elapsed / (i + 1)) * total;
+        const remaining = Math.max(0, Math.round((estimatedTotal - elapsed) / 1000));
+        const mins = Math.floor(remaining / 60);
+        const secs = remaining % 60;
+        progressETA.textContent = `Estimated time remaining: ${mins > 0 ? mins + 'm ' : ''}${secs}s`;
+      }
     }
+
+    progressFill.style.width = '100%';
+    progressText.textContent = `${total} / ${total} checked`;
+    progressCurrent.textContent = 'Done!';
+    progressETA.textContent = '';
+    progressDots.textContent = '';
+
+    checking = false;
+    bulkCheckBtn.disabled = false;
+    bulkCheckBtn.textContent = 'Check All';
+    clearBtn.disabled = false;
   });
 
   clearBtn.addEventListener('click', () => {
+    if (checking) return;
     bulkEmails.value = '';
     progressArea.style.display = 'none';
     bulkResults.style.display = 'none';
     resultsTableBody.innerHTML = '';
-    if (pollInterval) clearInterval(pollInterval);
+    summaryBadges.innerHTML = '';
+    allResults = [];
   });
-
-  let dotCount = 0;
-  function startPolling() {
-    if (pollInterval) clearInterval(pollInterval);
-
-    pollInterval = setInterval(async () => {
-      try {
-        const res = await fetch(`/api/status/${currentTaskId}`);
-        const data = await res.json();
-
-        const pct = data.progress || 0;
-        progressFill.style.width = pct + '%';
-        progressText.textContent = `${data.completed} / ${data.total} checked`;
-        progressCurrent.textContent = data.currentEmail ? `Currently checking: ${data.currentEmail}...` : '';
-
-        if (data.estimatedRemaining > 0) {
-          const mins = Math.floor(data.estimatedRemaining / 60);
-          const secs = data.estimatedRemaining % 60;
-          progressETA.textContent = `Estimated time remaining: ${mins > 0 ? mins + 'm ' : ''}${secs}s`;
-        }
-
-        dotCount = (dotCount + 1) % 4;
-        progressDots.textContent = '.'.repeat(dotCount);
-
-        if (data.results && data.results.length > lastSeenCount) {
-          for (let i = lastSeenCount; i < data.results.length; i++) {
-            addResultRow(data.results[i]);
-          }
-          lastSeenCount = data.results.length;
-          updateSummary(data.results);
-        }
-
-        if (data.status === 'completed') {
-          clearInterval(pollInterval);
-          pollInterval = null;
-          progressDots.textContent = '';
-          progressCurrent.textContent = 'Done!';
-          progressETA.textContent = '';
-        }
-      } catch (err) {
-        console.error('Polling error:', err);
-      }
-    }, 1000);
-  }
 
   function updateSummary(results) {
     let verified = 0, invalid = 0, uncertain = 0;
@@ -197,9 +189,18 @@
   }
 
   exportBtn.addEventListener('click', () => {
-    if (currentTaskId) {
-      window.location.href = `/api/export/${currentTaskId}`;
-    }
+    if (allResults.length === 0) return;
+    const csv = allResults.map(r =>
+      `"${r.email}","${r.status}","${r.detail}"`
+    ).join('\n');
+    const header = 'Email,Status,Detail\n';
+    const blob = new Blob([header + csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'email-check-results.csv';
+    a.click();
+    URL.revokeObjectURL(url);
   });
 
   function renderResult(data) {
