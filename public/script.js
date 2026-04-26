@@ -5,6 +5,7 @@
   let disclaimerAccepted = false;
   let currentTaskId = null;
   let pollInterval = null;
+  let lastSeenCount = 0;
 
   const disclaimerBanner = $('#disclaimerBanner');
   const acceptBtn = $('#acceptDisclaimerBtn');
@@ -88,9 +89,10 @@
 
     bulkCheckBtn.disabled = true;
     bulkCheckBtn.textContent = 'Starting...';
+    lastSeenCount = 0;
 
     progressArea.style.display = 'block';
-    bulkResults.style.display = 'none';
+    bulkResults.style.display = 'block';
     resultsTableBody.innerHTML = '';
     summaryBadges.innerHTML = '';
 
@@ -149,13 +151,20 @@
         dotCount = (dotCount + 1) % 4;
         progressDots.textContent = '.'.repeat(dotCount);
 
+        if (data.results && data.results.length > lastSeenCount) {
+          for (let i = lastSeenCount; i < data.results.length; i++) {
+            addResultRow(data.results[i]);
+          }
+          lastSeenCount = data.results.length;
+          updateSummary(data.results);
+        }
+
         if (data.status === 'completed') {
           clearInterval(pollInterval);
           pollInterval = null;
           progressDots.textContent = '';
           progressCurrent.textContent = 'Done!';
           progressETA.textContent = '';
-          await loadResults();
         }
       } catch (err) {
         console.error('Polling error:', err);
@@ -163,29 +172,18 @@
     }, 1000);
   }
 
-  async function loadResults() {
-    try {
-      const res = await fetch(`/api/results/${currentTaskId}`);
-      const data = await res.json();
-
-      bulkResults.style.display = 'block';
-
-      let verified = 0, invalid = 0, uncertain = 0;
-      data.results.forEach(r => {
-        if (r.status === 'verified') verified++;
-        else if (r.status === 'invalid') invalid++;
-        else uncertain++;
-        addResultRow(r);
-      });
-
-      summaryBadges.innerHTML = `
-        <span class="summary-badge verified">${verified} Verified</span>
-        <span class="summary-badge invalid">${invalid} Invalid</span>
-        <span class="summary-badge uncertain">${uncertain} Uncertain</span>
-      `;
-    } catch (err) {
-      console.error('Results error:', err);
-    }
+  function updateSummary(results) {
+    let verified = 0, invalid = 0, uncertain = 0;
+    results.forEach(r => {
+      if (r.status === 'verified') verified++;
+      else if (r.status === 'invalid') invalid++;
+      else uncertain++;
+    });
+    summaryBadges.innerHTML = `
+      <span class="summary-badge verified">${verified} Verified</span>
+      <span class="summary-badge invalid">${invalid} Invalid</span>
+      <span class="summary-badge uncertain">${uncertain} Uncertain</span>
+    `;
   }
 
   function addResultRow(result) {

@@ -6,8 +6,9 @@ const path = require('path');
 puppeteer.use(StealthPlugin());
 
 const GMAIL_DELAY_MS = 5000;
-const MAX_RETRIES = 1;
+const MAX_RETRIES = 0;
 const DEBUG_DIR = path.join(__dirname, 'debug');
+const PROFILE_DIR = path.join(__dirname, '.browser-profile');
 const DEBUG = process.env.DEBUG === '1';
 const HEADED = process.env.HEADED === '1';
 const CHROME_PATH = process.env.CHROME_PATH || '/usr/bin/google-chrome-stable';
@@ -58,28 +59,53 @@ class GmailChecker {
   async init() {
     if (this.initialized) return;
 
-    log('info', 'Launching Chrome with stealth plugin', { headed: HEADED, chromePath: CHROME_PATH });
+    const hasProfile = fs.existsSync(path.join(PROFILE_DIR, 'Default', 'Preferences'));
+
+    log('info', 'Launching Chrome with stealth plugin', {
+      headed: HEADED,
+      chromePath: CHROME_PATH,
+      profileDir: PROFILE_DIR,
+      hasProfile,
+    });
+
+    if (!hasProfile) {
+      log('warn', 'No browser profile found. Run "npm run setup" first to create a warmed-up session.');
+    }
 
     this.browser = await puppeteer.launch({
       headless: HEADED ? false : 'new',
       executablePath: CHROME_PATH,
+      userDataDir: PROFILE_DIR,
       args: [
         '--no-sandbox',
         '--disable-dev-shm-usage',
         '--disable-infobars',
         '--window-size=1280,800',
         '--disable-blink-features=AutomationControlled',
+        `--user-data-dir=${PROFILE_DIR}`,
       ],
       defaultViewport: { width: 1280, height: 800 },
     });
 
-    this.page = await this.browser.newPage();
+    const pages = await this.browser.pages();
+    this.page = pages.length > 0 ? pages[0] : await this.browser.newPage();
+
     await this.page.setExtraHTTPHeaders({
       'Accept-Language': 'en-US,en;q=0.9',
     });
 
+    if (hasProfile) {
+      log('info', 'Warming up: visiting google.com to load session cookies');
+      try {
+        await this.page.goto('https://www.google.com/', { waitUntil: 'networkidle2', timeout: 15000 });
+        await this.page.waitForTimeout(1000);
+      } catch {
+        log('warn', 'Warmup visit to google.com failed (non-fatal)');
+      }
+    }
+
     this.initialized = true;
-    log('info', 'Chrome initialized with stealth');
+    log('info', 'Chrome initialized with stealth and persistent profile');
   }
 
   async _wait(ms) {
@@ -91,7 +117,7 @@ class GmailChecker {
     if (elapsed < GMAIL_DELAY_MS) {
       const remaining = GMAIL_DELAY_MS - elapsed;
       log('debug', 'Rate limiting', { delayMs: remaining });
-      await new Promise(resolve => setTimeout(resolve, remaining));
+      await this._wait(remaining);
     }
   }
 
@@ -135,10 +161,16 @@ class GmailChecker {
       "enter an email",
       "create a google account",
       "sign up for a google account",
+      "account deleted",
+      "account has been deleted",
+      "this account has been deleted",
+      "this account was deleted",
+      "deleted account",
+      "account is deleted",
     ];
 
     for (const signal of notFoundSignals) {
-      if (lowerText.includes(signal)) {
+      if (lowerText.includes(signal) || lowerHtml.includes(signal)) {
         return { status: 'invalid', detail: `Gmail account does not exist (matched: "${signal}")` };
       }
     }
@@ -171,11 +203,11 @@ class GmailChecker {
       return { status: 'verified', detail: `Gmail account exists (redirected to: ${url})` };
     }
 
-    const notSecureSignals = ['this browser or app may not be secure', 'not secure', 'browser or app'];
+    const notSecureSignals = ['this browser or app may not be secure', 'browser or app may not be secure', 'not secure'];
     for (const signal of notSecureSignals) {
       if (lowerText.includes(signal)) {
         log('warn', 'Google detected automation', { email, signal });
-        return { status: 'uncertain', detail: `Google blocked access: "${signal}"`, retryable: false, blocked: true };
+        return { status: 'uncertain', detail: `Google blocked access: "${signal}". Run "npm run setup" to warm up the browser profile.`, retryable: false, blocked: true };
       }
     }
 
@@ -375,6 +407,42 @@ async function checkGmail(email) {
   return checker.check(email);
 }
 
+async function setup() {
+  log('info', 'Opening browser for profile warmup. Browse around, then close it.');
+
+  if (!fs.existsSync(PROFILE_DIR)) {
+    fs.mkdirSync(PROFILE_DIR, { recursive: true });
+  }
+
+  const browser = await puppeteer.launch({
+    headless: false,
+    executablePath: CHROME_PATH,
+    userDataDir: PROFILE_DIR,
+    args: [
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+      '--window-size=1280,800',
+      '--disable-blink-features=AutomationControlled',
+    ],
+    defaultViewport: { width: 1280, height: 800 },
+  });
+
+  const page = (await browser.pages())[0] || await browser.newPage();
+  await page.goto('https://www.google.com/', { waitUntil: 'networkidle2' });
+
+  log('info', 'Browser is open. Please:');
+  log('info', '  1. Browse some websites (google.com, youtube.com, etc.)');
+  log('info', '  2. Optionally sign into a Google account');
+  log('info', '  3. Close the browser window when done');
+
+  await new Promise((resolve) => {
+    browser.on('disconnected', resolve);
+  });
+
+  log('info', 'Browser closed. Profile saved to: ' + PROFILE_DIR);
+  log('info', 'You can now run "npm start" and Gmail checks will use this profile.');
+}
+
 async function shutdown() {
   if (checkerInstance) {
     await checkerInstance.close();
@@ -382,4 +450,4 @@ async function shutdown() {
   }
 }
 
-module.exports = { checkGmail, normalizeGmail, getChecker, shutdown };
+module.exports = { checkGmail, normalizeGmail, getChecker, shutdown, setup, PROFILE_DIR };

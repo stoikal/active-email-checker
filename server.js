@@ -178,6 +178,7 @@ app.get('/api/status/:taskId', (req, res) => {
     progress,
     estimatedRemaining: Math.round(estimatedRemaining / 1000),
     currentEmail: task.completed < task.total ? task.emails[task.completed] : null,
+    results: task.results,
   });
 });
 
