@@ -1,36 +1,36 @@
 # Active Email Checker — Implementation Plan
 
 ## Stack
-- **Python + Flask** web app, runs locally at `http://localhost:5000`
+- **Node.js + Express** web app, runs locally at `http://localhost:3000`
 - **Playwright** for Gmail Account Recovery automation
-- **dnspython** for DNS/MX lookups
-- **Built-in `smtplib`** for SMTP verification (non-Gmail)
+- **dns** (native Node module) for DNS/MX lookups
+- **nodemailer** for SMTP verification (non-Gmail)
 
 ## File Structure
 ```
 active-email-checker/
-├── app.py                  # Flask app, routes, API endpoints
-├── verifier.py             # Non-Gmail verification (syntax → MX → SMTP)
-├── gmail_checker.py        # Gmail verification via Account Recovery (Playwright)
-├── requirements.txt        # flask, dnspython, playwright
-├── templates/
-│   ├── base.html           # Shared layout (header, nav, footer)
-│   └── index.html          # Single page: input area, results, bulk upload
-├── static/
+├── server.js               # Express app, routes, API endpoints
+├── verifier.js             # Non-Gmail verification (syntax → MX → SMTP)
+├── gmailChecker.js         # Gmail verification via Account Recovery (Playwright)
+├── package.json            # express, nodemailer, playwright
+├── public/
 │   ├── style.css           # Clean, minimal, mobile-friendly CSS
 │   └── script.js           # AJAX for async verification + progress polling
+├── views/
+│   ├── layout.ejs          # Shared layout (header, nav, footer)
+│   └── index.ejs           # Single page: input area, results, bulk upload
 └── README.md               # Setup + usage instructions
 ```
 
 ## Verification Logic
 
-### Non-Gmail (`verifier.py`)
+### Non-Gmail (`verifier.js`)
 1. Syntax regex check
-2. DNS MX record lookup (dnspython)
-3. SMTP handshake: `HELO` → `MAIL FROM` → `RCPT TO` → `QUIT` (no email sent)
+2. DNS MX record lookup (native `dns` module)
+3. SMTP handshake using `nodemailer`: `HELO` → `MAIL FROM` → `RCPT TO` → `QUIT` (no email sent)
 4. Result: ✅ Verified / ❌ Invalid / ⚠️ Uncertain
 
-### Gmail (`gmail_checker.py`)
+### Gmail (`gmailChecker.js`)
 1. Parse email — if `@gmail.com` or `@googlemail.com`, route here
 2. Normalize: strip dots, remove `+tags`
 3. Launch Playwright headless browser
@@ -40,7 +40,7 @@ active-email-checker/
 7. **5-second rate limit** between each check
 8. Single browser session reused across checks (don't relaunch per email)
 
-## API Endpoints (Flask)
+## API Endpoints (Express)
 
 | Endpoint | Method | Description |
 |---|---|---|
@@ -80,12 +80,12 @@ active-email-checker/
 ## Setup & Launch
 
 ```bash
-pip install -r requirements.txt
-playwright install chromium
-python app.py
+npm install
+npx playwright install chromium
+npm start
 ```
 
-Then open `http://localhost:5000` in a browser.
+Then open `http://localhost:3000` in a browser.
 
 ## Rate Limiting
 
