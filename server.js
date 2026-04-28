@@ -38,6 +38,10 @@ app.get('/', (req, res) => {
   res.render('index', { title: 'Active Email Checker' });
 });
 
+app.get('/openapi.yaml', (req, res) => {
+  res.sendFile(path.join(__dirname, 'openapi.yaml'));
+});
+
 app.post('/api/check', async (req, res) => {
   const { email } = req.body;
   if (!email) {

@@ -5,7 +5,7 @@ const path = require('path');
 
 puppeteer.use(StealthPlugin());
 
-const GMAIL_DELAY_MS = 5000;
+const GMAIL_DELAY_MS = 2000;
 const MAX_RETRIES = 0;
 const DEBUG_DIR = path.join(__dirname, 'debug');
 const PROFILE_DIR = path.join(__dirname, '.browser-profile');

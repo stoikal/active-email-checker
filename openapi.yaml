@@ -1,0 +1,157 @@
+openapi: 3.0.3
+info:
+  title: Active Email Checker
+  description: Verify if email addresses are active and real. Supports SMTP-based verification for non-Gmail addresses and Account Recovery-based verification for Gmail addresses.
+  version: 1.0.0
+  contact:
+    name: Active Email Checker Support
+
+servers:
+  - url: http://localhost:3000
+    description: Local development server
+
+paths:
+  /api/check:
+    post:
+      operationId: checkEmail
+      summary: Verify an email address
+      description: >
+        Checks whether an email address is active/real.
+        
+        - For non-Gmail addresses: performs syntax validation, DNS MX lookup, and SMTP handshake verification.
+        - For Gmail addresses (@gmail.com, @googlemail.com): uses Google Account Recovery to determine if the account exists.
+        
+        Gmail checks require the disclaimer to be accepted first via the /api/disclaimer-accept endpoint or by passing gmailDisclaimer: true in the request body.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+              properties:
+                email:
+                  type: string
+                  format: email
+                  description: The email address to verify
+                  example: user@example.com
+                gmailDisclaimer:
+                  type: boolean
+                  description: Set to true to acknowledge that Gmail Account Recovery checks may violate Google's Terms of Service. Required when checking Gmail addresses.
+                  example: true
+      responses:
+        '200':
+          description: Verification result
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - email
+                  - status
+                  - detail
+                properties:
+                  email:
+                    type: string
+                    description: The email address that was checked
+                    example: user@example.com
+                  status:
+                    type: string
+                    enum: [verified, invalid, uncertain]
+                    description: >
+                      - **verified**: The email address is confirmed to exist (SMTP accepted it or Gmail account was found)
+                      - **invalid**: The email address does not exist (bad syntax, no MX records, or mailbox confirmed nonexistent)
+                      - **uncertain**: Could not definitively determine if the address exists (server doesn't reveal status, CAPTCHA encountered, or error occurred)
+                  detail:
+                    type: string
+                    description: Human-readable explanation of the result
+                    example: Gmail account exists (password prompt)
+                  method:
+                    type: string
+                    description: Which verification method was used (only present for Gmail checks)
+                    enum: [Recovery, Signin, both]
+              examples:
+                Verified:
+                  value:
+                    email: user@gmail.com
+                    status: verified
+                    detail: Gmail account exists (password prompt)
+                    method: Recovery
+                Invalid:
+                  value:
+                    email: nonexistent@example.com
+                    status: invalid
+                    detail: Domain has no MX records
+                Uncertain:
+                  value:
+                    email: user@gmail.com
+                    status: uncertain
+                    detail: Google blocked access: "this browser or app may not be secure". Run "npm run setup" to warm up the browser profile.
+                    method: both
+        '400':
+          description: Missing required parameter
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: Email address is required
+        '403':
+          description: Gmail disclaimer not accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: GMAIL_DISCLAIMER_REQUIRED
+                  message:
+                    type: string
+                    example: You must accept the Gmail disclaimer before checking Gmail addresses.
+
+  /api/disclaimer-accept:
+    post:
+      operationId: acceptDisclaimer
+      summary: Accept the Gmail disclaimer
+      description: >
+        Accepts the disclaimer that Gmail Account Recovery checks may violate Google's Terms of Service.
+        Must be called before checking Gmail addresses, or pass gmailDisclaimer: true in the check request.
+      responses:
+        '200':
+          description: Disclaimer accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted:
+                    type: boolean
+                    example: true
+
+  /api/export:
+    get:
+      operationId: exportResults
+      summary: Export results as CSV
+      description: Export email verification results as a CSV file download. Results are passed as a JSON array in the query string.
+      parameters:
+        - name: results
+          in: query
+          required: true
+          description: URL-encoded JSON array of result objects, each with email, status, and detail fields.
+          schema:
+            type: string
+          example: '[{"email":"test@example.com","status":"verified","detail":"Server accepted the address"}]'
+      responses:
+        '200':
+          description: CSV file download
+          content:
+            text/csv:
+              schema:
+                type: string
+              example: |
+                Email,Status,Detail
+                "test@example.com","verified","Server accepted the address"
