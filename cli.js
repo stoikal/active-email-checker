@@ -170,7 +170,7 @@ async function processFile(inputPath) {
     if (shuttingDown) {
       console.log(`\nPaused at row ${i + 1}/${rows.length}. Re-run to continue.`);
       saveState(inputPath, { completed: i, total: rows.length, results: completedRows });
-      if (completedRows.length > 0) writeOutput(inputPath, headers, completedRows);
+      writeOutput(inputPath, headers, completedRows);
       return false;
     }
 
@@ -178,6 +178,7 @@ async function processFile(inputPath) {
 
     if (!email) {
       completedRows.push([...rows[i], '', '']);
+      writeOutput(inputPath, headers, completedRows);
       continue;
     }
 
@@ -198,8 +199,12 @@ async function processFile(inputPath) {
       console.log(`    ⚠️ uncertain — ${err.message}`);
     }
 
-    if ((i + 1) % 5 === 0 || i === rows.length - 1) {
-      writeOutput(inputPath, headers, completedRows);
+    writeOutput(inputPath, headers, completedRows);
+    saveState(inputPath, { completed: i + 1, total: rows.length, results: completedRows });
+
+    if (shuttingDown) {
+      console.log(`\nPaused after row ${i + 1}/${rows.length}. Re-run to continue.`);
+      return false;
     }
   }
 
@@ -215,7 +220,10 @@ async function processFile(inputPath) {
 }
 
 process.on('SIGINT', () => {
-  if (shuttingDown) process.exit(1);
+  if (shuttingDown) {
+    console.log('\nForce quitting...');
+    process.exit(1);
+  }
   shuttingDown = true;
   console.log('\nPausing... (press Ctrl+C again to force quit)');
 });
