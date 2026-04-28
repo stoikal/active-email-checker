@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "setup": "node -e \"require('./gmailChecker').setup()\""
+    "setup": "node -e \"require('./gmailChecker').setup()\"",
+    "check": "node cli.js",
+    "check:file": "node cli.js"
   },
   "dependencies": {
     "ejs": "^3.1.10",
