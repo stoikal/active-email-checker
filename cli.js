@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 
+process.env.LOG_LEVEL = 'error';
+
 const fs = require('fs');
 const path = require('path');
+const chalk = require('chalk');
+const Table = require('cli-table3');
 const verifier = require('./verifier');
 const gmailChecker = require('./gmailChecker');
 
@@ -11,23 +15,20 @@ const OUTPUT_DIR = path.join(__dirname, 'output');
 const args = process.argv.slice(2);
 if (args.includes('--help') || args.includes('-h')) {
   console.log(`
-Active Email Checker — CLI Mode
+${chalk.bold('Active Email Checker')} — CLI Mode
 
-Usage:
+${chalk.bold('Usage:')}
   node cli.js                  Process all CSVs in input/ folder
   node cli.js file.csv         Process a specific CSV file
   npm run check                Same as: node cli.js
 
-Resume:
+${chalk.bold('Resume:')}
   Ctrl+C to pause at any time. Progress is saved automatically.
   Re-run the same command to continue where you left off.
 
-Output:
+${chalk.bold('Output:')}
   Results are written to output/ folder with the same filename
   (e.g. input/emails.csv → output/emails.csv)
-
-Options:
-  -h, --help    Show this help message
 `);
   process.exit(0);
 }
@@ -114,7 +115,10 @@ function loadState(inputPath) {
 
 function saveState(inputPath, state) {
   if (!fs.existsSync(OUTPUT_DIR)) fs.mkdirSync(OUTPUT_DIR, { recursive: true });
-  fs.writeFileSync(statePath(inputPath), JSON.stringify(state, null, 2));
+  const sp = statePath(inputPath);
+  const tmp = sp + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+  fs.renameSync(tmp, sp);
 }
 
 function deleteState(inputPath) {
@@ -122,67 +126,182 @@ function deleteState(inputPath) {
   if (fs.existsSync(sp)) fs.unlinkSync(sp);
 }
 
-function writeOutput(inputPath, headers, rows) {
+function initOutput(inputPath, headers) {
   if (!fs.existsSync(OUTPUT_DIR)) fs.mkdirSync(OUTPUT_DIR, { recursive: true });
   const op = outputPath(inputPath);
   const outHeaders = [...headers, 'status', 'detail'];
-  const lines = [outHeaders.map(formatCsvValue).join(',')];
-  rows.forEach(row => lines.push(row.map(formatCsvValue).join(',')));
-  fs.writeFileSync(op, lines.join('\n') + '\n');
+  fs.writeFileSync(op, outHeaders.map(formatCsvValue).join(',') + '\n');
+}
+
+function appendRow(inputPath, row) {
+  const op = outputPath(inputPath);
+  fs.appendFileSync(op, row.map(formatCsvValue).join(',') + '\n');
 }
 
 let shuttingDown = false;
+
+function statusBadge(status) {
+  switch (status) {
+    case 'verified': return chalk.green(' ✓ VERIFIED ');
+    case 'invalid': return chalk.red(' ✗ INVALID ');
+    case 'uncertain': return chalk.yellow(' ? UNCERTAIN ');
+    default: return chalk.gray(' - SKIPPED  ');
+  }
+}
+
+function drawUI(filename, total, completed, verified, invalid, uncertain, currentEmail, currentStatus, startTime) {
+  const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+  const barLen = 30;
+  const filled = Math.round((completed / total) * barLen);
+  const bar = chalk.cyan('█').repeat(filled) + chalk.gray('░').repeat(barLen - filled);
+
+  const elapsed = startTime ? Math.round((Date.now() - startTime) / 1000) : 0;
+  const mins = Math.floor(elapsed / 60);
+  const secs = elapsed % 60;
+  const timeStr = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+
+  const eta = completed > 0 && completed < total
+    ? Math.round(((elapsed / completed) * (total - completed)))
+    : 0;
+  const etaMins = Math.floor(eta / 60);
+  const etaSecs = eta % 60;
+  const etaStr = eta > 0 ? `${etaMins > 0 ? etaMins + 'm ' : ''}${etaSecs}s` : '—';
+
+  const remaining = total - completed;
+
+  const lines = [
+    '',
+    chalk.bold.cyan(`  ${filename}`),
+    '',
+    `  ${bar}  ${chalk.bold(pct + '%')}  ${chalk.dim(`${completed}/${total}`)}`,
+    '',
+    `  ${chalk.green('✓ Verified:')}   ${chalk.bold.green(String(verified).padStart(String(total).length))}${chalk.dim(` / ${total}`)}`,
+    `  ${chalk.red('✗ Invalid:')}    ${chalk.bold.red(String(invalid).padStart(String(total).length))}${chalk.dim(` / ${total}`)}`,
+    `  ${chalk.yellow('? Uncertain:')}  ${chalk.bold.yellow(String(uncertain).padStart(String(total).length))}${chalk.dim(` / ${total}`)}`,
+    `  ${chalk.gray('· Remaining:')}  ${chalk.bold.gray(String(remaining).padStart(String(total).length))}${chalk.dim(` / ${total}`)}`,
+    '',
+    `  ${chalk.dim('Elapsed:')} ${chalk.bold(timeStr)}   ${chalk.dim('ETA:')} ${chalk.bold(etaStr)}`,
+  ];
+
+  if (currentEmail) {
+    lines.push('');
+    lines.push(`  ${chalk.dim('Checking:')} ${chalk.white(currentEmail)}${currentStatus ? ' ' + statusBadge(currentStatus) : ''}`);
+  }
+
+  lines.push('');
+
+  process.stdout.write('\x1B[?25l');
+  process.stdout.write('\x1B[0J');
+  for (const line of lines) {
+    process.stdout.write(line + '\n');
+  }
+
+  const tableRows = 8;
+  process.stdout.write('\x1B[' + lines.length + 'A');
+}
+
+function clearUI(lines) {
+  process.stdout.write('\x1B[' + lines + 'B');
+  for (let i = 0; i < lines; i++) {
+    process.stdout.write('\x1B[2K\x1B[1A');
+  }
+}
 
 async function processFile(inputPath) {
   const filename = path.basename(inputPath);
 
   if (!fs.existsSync(inputPath)) {
-    console.error(`File not found: ${inputPath}`);
+    console.error(chalk.red(`File not found: ${inputPath}`));
     return;
   }
-
-  console.log(`Processing: ${filename}`);
 
   const text = fs.readFileSync(inputPath, 'utf8');
   const { headers, rows, emailIdx } = parseCsv(text);
 
   if (emailIdx === undefined || emailIdx < 0) {
-    console.error(`No "email" column found in ${filename}. Add a header row with "email" as a column name.`);
+    console.error(chalk.red(`No "email" column found in ${filename}.`));
     return;
   }
 
   if (rows.length === 0) {
-    console.error(`No rows found in ${filename}`);
+    console.error(chalk.red(`No rows found in ${filename}`));
     return;
   }
 
-  const state = loadState(inputPath);
+const state = loadState(inputPath);
+  const op = outputPath(inputPath);
   let startIndex = 0;
-  let completedRows = [];
+  let verified = 0;
+  let invalid = 0;
+  let uncertain = 0;
 
-  if (state) {
-    startIndex = state.completed || 0;
-    completedRows = state.results || [];
-    console.log(`Resuming from row ${startIndex + 1}/${rows.length}`);
+  if (state && state.completed > 0) {
+    startIndex = state.completed;
+    if (fs.existsSync(op)) {
+      const outText = fs.readFileSync(op, 'utf8');
+      const outLines = outText.split('\n').filter(l => l.trim());
+      verified = 0; invalid = 0; uncertain = 0;
+      for (let li = 1; li < outLines.length; li++) {
+        const cols = parseLine(outLines[li], outLines[li].includes('\t') ? '\t' : ',');
+        const s = cols[cols.length - 2];
+        if (s === 'verified') verified++;
+        else if (s === 'invalid') invalid++;
+        else if (s === 'uncertain') uncertain++;
+      }
+    }
+    console.log(chalk.cyan(`  Resuming from row ${startIndex + 1}/${rows.length} (${verified + invalid + uncertain} already processed)`));
+  } else if (!state && fs.existsSync(op)) {
+    const outText = fs.readFileSync(op, 'utf8');
+    const outLines = outText.split('\n').filter(l => l.trim());
+    const dataLines = outLines.length - 1;
+    if (dataLines > 0) {
+      startIndex = dataLines;
+      for (let li = 1; li < outLines.length; li++) {
+        const cols = parseLine(outLines[li], outLines[li].includes('\t') ? '\t' : ',');
+        const s = cols[cols.length - 2];
+        if (s === 'verified') verified++;
+        else if (s === 'invalid') invalid++;
+        else if (s === 'uncertain') uncertain++;
+      }
+      console.log(chalk.cyan(`  No state file found — recovering from output (${dataLines} rows already processed)`));
+    }
   }
+
+  if (startIndex >= rows.length) {
+    console.log(chalk.green(`  Already complete! ${verified} verified, ${invalid} invalid, ${uncertain} uncertain (${rows.length} total)`));
+    console.log(chalk.dim(`  Output: ${op}`));
+    console.log('');
+    return true;
+  }
+
+  const needsHeader = startIndex === 0 || !fs.existsSync(op);
+  if (needsHeader) {
+    initOutput(inputPath, headers);
+  }
+
+  const startTime = Date.now();
+  let lastTableRows = [];
 
   for (let i = startIndex; i < rows.length; i++) {
     if (shuttingDown) {
-      console.log(`\nPaused at row ${i + 1}/${rows.length}. Re-run to continue.`);
-      saveState(inputPath, { completed: i, total: rows.length, results: completedRows });
-      writeOutput(inputPath, headers, completedRows);
+      saveState(inputPath, { completed: i, total: rows.length, results: [] });
+      console.log('');
+      console.log(chalk.yellow(`  Paused at row ${i + 1}/${rows.length}. Re-run to continue.`));
+      console.log(chalk.dim(`  ✅ ${verified}  ❌ ${invalid}  ⚠️ ${uncertain}`));
       return false;
     }
 
     const email = (rows[i][emailIdx] || '').replace(/^["']|["']$/g, '').trim().toLowerCase();
 
     if (!email) {
-      completedRows.push([...rows[i], '', '']);
-      writeOutput(inputPath, headers, completedRows);
+      const row = [...rows[i], '', ''];
+      appendRow(inputPath, row);
+      saveState(inputPath, { completed: i + 1, total: rows.length, results: [] });
+      drawUI(filename, rows.length, i + 1, verified, invalid, uncertain, null, null, startTime);
       continue;
     }
 
-    console.log(`  [${i + 1}/${rows.length}] ${email}`);
+    drawUI(filename, rows.length, i, verified, invalid, uncertain, email, null, startTime);
 
     try {
       let result;
@@ -191,31 +310,39 @@ async function processFile(inputPath) {
       } else {
         result = await verifier.verify(email);
       }
-      completedRows.push([...rows[i], result.status, result.detail]);
-      const icon = result.status === 'verified' ? '✅' : result.status === 'invalid' ? '❌' : '⚠️';
-      console.log(`    ${icon} ${result.status} — ${result.detail}`);
+      const row = [...rows[i], result.status, result.detail];
+      appendRow(inputPath, row);
+      if (result.status === 'verified') verified++;
+      else if (result.status === 'invalid') invalid++;
+      else uncertain++;
+      lastTableRows.push({ email, status: result.status, detail: result.detail });
+      if (lastTableRows.length > 5) lastTableRows.shift();
     } catch (err) {
-      completedRows.push([...rows[i], 'uncertain', `Error: ${err.message}`]);
-      console.log(`    ⚠️ uncertain — ${err.message}`);
+      const row = [...rows[i], 'uncertain', `Error: ${err.message}`];
+      appendRow(inputPath, row);
+      uncertain++;
+      lastTableRows.push({ email, status: 'uncertain', detail: err.message });
+      if (lastTableRows.length > 5) lastTableRows.shift();
     }
 
-    writeOutput(inputPath, headers, completedRows);
-    saveState(inputPath, { completed: i + 1, total: rows.length, results: completedRows });
+    saveState(inputPath, { completed: i + 1, total: rows.length, results: [] });
 
     if (shuttingDown) {
-      console.log(`\nPaused after row ${i + 1}/${rows.length}. Re-run to continue.`);
+      console.log('');
+      console.log(chalk.yellow(`  Paused after row ${i + 1}/${rows.length}. Re-run to continue.`));
+      console.log(chalk.dim(`  ✅ ${verified}  ❌ ${invalid}  ⚠️ ${uncertain}`));
       return false;
     }
   }
 
   deleteState(inputPath);
 
-  const verified = completedRows.filter(r => r[r.length - 2] === 'verified').length;
-  const invalid = completedRows.filter(r => r[r.length - 2] === 'invalid').length;
-  const uncertain = completedRows.filter(r => r[r.length - 2] === 'uncertain').length;
+  drawUI(filename, rows.length, rows.length, verified, invalid, uncertain, null, null, startTime);
 
-  console.log(`\nDone! ${verified} ✅ verified, ${invalid} ❌ invalid, ${uncertain} ⚠️ uncertain`);
-  console.log(`Output: ${outputPath(inputPath)}`);
+  console.log('');
+  console.log(chalk.bold.green(`  ✓ Done!`) + chalk.dim(` ${verified} verified, ${invalid} invalid, ${uncertain} uncertain (${rows.length} total)`));
+  console.log(chalk.dim(`  Output: ${outputPath(inputPath)}`));
+  console.log('');
   return true;
 }
 
@@ -233,39 +360,44 @@ process.on('SIGTERM', () => {
 });
 
 async function main() {
+  console.log('');
+  console.log(chalk.bold.cyan('  Active Email Checker'));
+  console.log(chalk.dim('  ─────────────────────────────────'));
+  console.log('');
+
   if (args.length > 0 && !args[0].startsWith('-')) {
     const inputPath = path.resolve(args[0]);
     await processFile(inputPath);
   } else {
     if (!fs.existsSync(INPUT_DIR)) {
       fs.mkdirSync(INPUT_DIR, { recursive: true });
-      console.log(`Created input/ folder. Place CSV files there and run again.`);
-      console.log(`  Input:  ${INPUT_DIR}`);
-      console.log(`  Output: ${OUTPUT_DIR}`);
+      console.log(chalk.dim(`  Created ${chalk.white(INPUT_DIR)}`));
+      console.log(chalk.dim(`  Place CSV files there and run ${chalk.white('npm run check')}`));
       return;
     }
 
     const files = fs.readdirSync(INPUT_DIR).filter(f => f.endsWith('.csv'));
 
     if (files.length === 0) {
-      console.log(`No CSV files found in ${INPUT_DIR}`);
-      console.log(`Place your CSV files with an "email" column in that folder and run again.`);
+      console.log(chalk.dim(`  No CSV files found in ${chalk.white(INPUT_DIR)}`));
+      console.log(chalk.dim(`  Place your CSV files with an "email" column there and run again.`));
       return;
     }
 
     for (const file of files) {
       const done = await processFile(path.join(INPUT_DIR, file));
       if (!done && shuttingDown) break;
-      console.log('');
     }
   }
 
   await gmailChecker.shutdown();
+  process.stdout.write('\x1B[?25h');
   process.exit(0);
 }
 
 main().catch(async (err) => {
-  console.error('Fatal error:', err);
+  console.error(chalk.red('Fatal error:'), err);
+  process.stdout.write('\x1B[?25h');
   await gmailChecker.shutdown();
   process.exit(1);
 });
